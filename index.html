@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Для тебя 🌸</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{display:flex;flex-direction:column}
+canvas{flex:1;width:100%;min-height:0}
+#win{margin:0 8px calc(14px + env(safe-area-inset-bottom));background:#111117;border:1px solid #25252e;border-radius:14px;color:#ddd;font:12px/1.6 Menlo,Consolas,monospace}
+#bar{padding:9px 12px;color:#888;border-bottom:1px solid #222}
+#bar i{display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:6px}
+pre{margin:0;padding:8px 12px;height:8em;overflow:hidden;font:inherit}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="win">
+  <div id="bar"><i style="background:#ff5f56"></i><i style="background:#ffbd2e"></i><i style="background:#27c93f"></i> bloom.py — main()</div>
+  <pre id="code"></pre>
+</div>
+<script>
+const WORD = "для*тебя*";          // здесь можно написать имя: "Аня*"
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+let W, H, S, CW, CH, cols, rows;
+function resize() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = W * d; cv.height = H * d;
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  S = Math.min(W, H) * 0.42;
+  CH = Math.max(6, S / 24); CW = CH * 0.65;
+  cols = Math.ceil(W / CW); rows = Math.ceil(H / CH);
+  ctx.font = `bold ${CH}px Menlo,Consolas,monospace`;
+  ctx.textBaseline = "top";
+}
+addEventListener("resize", resize); resize();
+
+// точки лепестков: [радиус, высота, угол, яркость]
+const pts = [];
+const LAYERS = [[3,.32,.18],[4,.48,.42],[5,.66,.7],[5,.86,.98],[6,1.08,1.25]];
+LAYERS.forEach(([k, len, tilt], layer) => {
+  for (let i = 0; i < k; i++)
+    for (let a = 0; a <= 26; a++)
+      for (let b = -12; b <= 12; b++) {
+        const u = a / 26, v = b / 12;
+        const wid = len * .62 * Math.pow(Math.sin(Math.PI * Math.min(u * .8 + .06, 1)), .7);
+        const t = tilt * (.45 + .75 * u);
+        const r = len * u * Math.sin(t), side = v * wid;
+        const y = len * u * Math.cos(t) * .8 + .16 * v * v * u;
+        const phi = 2 * Math.PI * i / k + layer * .7 + Math.atan2(side, r + .12);
+        const edge = Math.max(Math.pow(Math.abs(v), 6), Math.pow(u, 8));
+        pts.push([Math.hypot(r, side), y, phi, Math.min(1, .1 + .4 * u + .65 * edge)]);
+      }
+});
+const seed = pts.map(() => [Math.random() - .5, Math.random() - .5, Math.random()]);
+const ease = t => (t = Math.max(0, Math.min(1, t)), t * t * (3 - 2 * t));
+const COLORS = ["#3a0018","#64002b","#8f0a42","#bd1459","#e3246f","#ff4a90","#ff8ab8","#ffd6e6"];
+
+function draw(ms) {
+  const t = (ms / 1000) % 15;
+  const gather = ease(t / 3) * (1 - ease((t - 13) / 2));   // сборка и рассыпание
+  const open = .35 + .65 * ease((t - 1) / 5);
+  const yaw = ms / 4000, cam = .95;
+  const z = new Map();
+  for (let n = 0; n < pts.length; n++) {
+    const [r, y, phi, light] = pts[n], a = phi + yaw;
+    const x = r * open * Math.cos(a), w = r * open * Math.sin(a);
+    const h = y * (1.5 - .5 * open);
+    let px = W / 2 + x * S, py = H * .56 - (h * Math.sin(cam) - w * Math.cos(cam)) * S;
+    const depth = h * Math.cos(cam) + w * Math.sin(cam);
+    px += seed[n][0] * W * 1.3 * (1 - gather);
+    py += seed[n][1] * H * 1.3 * (1 - gather);
+    if (gather < 1 && seed[n][2] > gather + .08) continue;
+    const key = Math.floor(py / CH) * cols + Math.floor(px / CW);
+    const old = z.get(key);
+    if (!old || depth > old[0]) z.set(key, [depth, light]);
+  }
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+  const groups = COLORS.map(() => []);
+  for (const [key, [, light]] of z) groups[Math.min(7, light * 8 | 0)].push(key);
+  groups.forEach((list, g) => {
+    ctx.fillStyle = COLORS[g];
+    ctx.shadowColor = "#ff2a7f";
+    ctx.shadowBlur = g > 5 ? 6 : 0;                         // свечение краёв
+    for (const key of list) {
+      const col = ((key % cols) + cols) % cols, row = Math.floor(key / cols);
+      ctx.fillText(WORD[Math.abs(col + row * 3) % WORD.length], col * CW, row * CH);
+    }
+  });
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+const LINES = `WORD = "для тебя "
+LAYERS = [(3, .32), (4, .48), (5, .66)]
+
+def petal(layer, i, u, v, bloom):
+    k, length = LAYERS[layer]
+    phi = 2 * pi * i / k + layer * 0.7
+    tilt = mix(0.1, 1.2, ease(bloom))
+    width = length * sin(pi * u) ** 0.7
+    return rotate(phi, along(u, v))
+
+def render(screen, t):
+    bloom = ease((t - 1) / 5)
+    for x, y, depth in points(bloom):
+        if depth > zbuf[y][x]:
+            screen.put(x, y, WORD, pink)
+    screen.glow(radius=5)`.split("\n");
+let line = 0;
+const code = document.getElementById("code");
+setInterval(() => {
+  code.textContent = Array.from({length: 5}, (_, i) => LINES[(line + i) % LINES.length]).join("\n");
+  line++;
+}, 700);
+</script>
+</body>
+</html>
